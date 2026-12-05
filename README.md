@@ -11,6 +11,8 @@ Aplikasi ini sengaja dibuat tanpa framework dan tanpa package manager PHP:
 - **`data_formasi.json`** — contoh payload (~54 MB, ±21 ribu formasi) yang bisa dipakai
   untuk import offline.
 
+Repo: <https://github.com/v3nd3tt4/apiformasicpns2026>
+
 ---
 
 ## Daftar Isi
@@ -84,7 +86,7 @@ Aplikasi **tidak** membutuhkan Composer, Node.js, atau build step.
 ### 1. Ambil kode
 
 ```bash
-git clone <url-repo> apiformasicpns2026
+git clone https://github.com/v3nd3tt4/apiformasicpns2026.git
 cd apiformasicpns2026
 ```
 

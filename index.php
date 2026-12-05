@@ -587,6 +587,55 @@ if ($pdo) {
         .page-header h1 { margin: 0 0 4px; font-size: 28px; color: #111827; }
         .page-header p { margin: 0; color: var(--muted); }
         .updated-at { font-size: 12px; color: var(--muted); white-space: nowrap; }
+
+        /* Badge GitHub di pojok kanan atas — ajakan self-host */
+        .top-actions {
+            display: flex;
+            justify-content: flex-end;
+            margin-top: -50px;
+            /*margin: 0 0 0 0px;*/
+        }
+        .github-fork {
+            display: inline-flex;
+            align-items: center;
+            gap: 10px;
+            padding: 9px 14px 9px 12px;
+            border-radius: 999px;
+            background: linear-gradient(135deg, #111827, #1f2937);
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            color: #fff;
+            text-decoration: none;
+            line-height: 1.2;
+            box-shadow: 0 6px 18px rgba(17, 24, 39, 0.24);
+            animation: github-fork-in 0.35s ease-out both;
+            transition: transform 0.18s ease, box-shadow 0.18s ease, background 0.18s ease;
+        }
+        .github-fork:hover {
+            transform: translateY(-2px);
+            background: linear-gradient(135deg, #0b1220, #111827);
+            box-shadow: 0 10px 26px rgba(17, 24, 39, 0.32);
+            color: #fff;
+        }
+        .github-fork:focus-visible {
+            outline: 3px solid rgba(26, 115, 232, 0.45);
+            outline-offset: 3px;
+        }
+        .github-fork-icon { width: 20px; height: 20px; flex: none; }
+        .github-fork-text { display: flex; flex-direction: column; }
+        .github-fork-label { font-size: 12.5px; font-weight: 700; white-space: nowrap; }
+        .github-fork-sub { font-size: 10.5px; font-weight: 500; color: rgba(255, 255, 255, 0.72); white-space: nowrap; }
+        .github-fork-arrow { width: 12px; height: 12px; flex: none; opacity: 0.7; }
+        @keyframes github-fork-in {
+            from { opacity: 0; translate: 0 -6px; }
+            to { opacity: 1; translate: 0 0; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .github-fork { animation: none; }
+        }
+        @media (max-width: 600px) {
+            .github-fork { gap: 8px; padding: 8px 12px 8px 10px; }
+            .github-fork-label { font-size: 12px; }
+        }
         .card {
             background: var(--card);
             border: 1px solid var(--line);
@@ -944,6 +993,7 @@ if ($pdo) {
         }
         .site-footer strong { color: var(--primary); }
         .site-footer a { color: var(--primary); }
+        .site-footer .footer-repo { display: block; margin-top: 6px; }
 
         /* Select2 tweaks agar selaras dengan form */
         .select2-container .select2-selection--single {
@@ -1025,13 +1075,21 @@ if ($pdo) {
 <body>
 <div class="container">
     <div class="page-header">
-        <div class="page-title-row">
-            <h1>Data Formasi CASN</h1>
-            <?php if (!empty($syncInfo['terakhir_diperbarui'])): ?>
-                <span class="updated-at" title="Terakhir diperbarui">Diperbarui <?= h((string)$syncInfo['terakhir_diperbarui']) ?></span>
-            <?php endif; ?>
+        <div class="row">
+            <div class="col-7">
+                <div class="page-title-row">
+                    <h1>Data Formasi CASN</h1>
+                    <?php if (!empty($syncInfo['terakhir_diperbarui'])): ?>
+                        <span class="updated-at" title="Terakhir diperbarui">Diperbarui <?= h((string)$syncInfo['terakhir_diperbarui']) ?></span>
+                    <?php endif; ?>
+                </div>
+                <p>Portal pencarian formasi CASN. Gunakan filter di bawah untuk menemukan formasi yang sesuai.</p>
+            </div>
+            <div class="col-5">
+
+            </div>
         </div>
-        <p>Portal pencarian formasi CASN. Gunakan filter di bawah untuk menemukan formasi yang sesuai.</p>
+
     </div>
 
     <?php if ($dbError): ?>
@@ -1274,6 +1332,7 @@ if ($pdo) {
 <footer class="site-footer">
     <span>&copy; <?= date('Y') ?> <strong>cpns2026.pilopa.my.id</strong> &middot; Sumber data: SSCASN/BKN &middot;
         Informasi resmi: <a href="https://sscasn.bkn.go.id/daftar-formasi/" target="_blank" rel="noopener noreferrer">sscasn.bkn.go.id/daftar-formasi</a></span>
+    <span class="footer-repo">Ingin self-host? <a href="https://github.com/v3nd3tt4/apiformasicpns2026" target="_blank" rel="noopener noreferrer">Fork repo di GitHub</a> — gratis dan terbuka.</span>
 </footer>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>

@@ -61,6 +61,9 @@ Gotchas:
   is readable.
 - The Detail button (`.btn-detail`, `data-id`) opens `#detailModal`; body is built client-side with
   `textContent`, not `innerHTML`, so keep server values as raw JSON (do not pre-render HTML there).
+- The GitHub CTA (`.github-fork`) sits in `.top-actions` at the top-right, in normal flow (not
+  fixed) so it never covers the table while scrolling. The footer repeats the self-host link.
+  The repo URL is hardcoded to `https://github.com/v3nd3tt4/apiformasicpns2026`.
 - Below 800px the table is restyled as stacked cards via CSS (`data-label` on each `<td>` supplies
   the field caption). Do not reintroduce `min-width` on `table` or horizontal scrolling for mobile.
 - "Bagikan Gambar"/"Unduh" render a PNG client-side with the Canvas API (`buildShareCanvas`), not a
