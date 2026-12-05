@@ -41,8 +41,9 @@ Repo: <https://github.com/v3nd3tt4/apiformasicpns2026>
 - Baris ringkasan total formasi dan total kebutuhan.
 - Popup **Detail** berisi informasi lengkap formasi + daftar persyaratan.
 - Tombol **Bagikan/Unduh gambar** per baris tabel dan di dalam popup detail.
-  Gambar dibuat di browser dengan Canvas API, berisi watermark `cpns2026.pilopa.my.id`
-  dan keterangan informasi resmi SSCASN.
+  Gambar dibuat di browser dengan Canvas API, berisi watermark `cpns2026.pilopa.my.id`,
+  keterangan informasi resmi SSCASN, **seluruh persyaratan tanpa dipotong**, dan ajakan
+  self-host ke repo GitHub di bagian bawah gambar.
 - Tampilan responsif: di layar kecil tabel berubah menjadi kartu bertumpuk
   (tanpa scroll horizontal).
 - Importer bersifat **upsert** — aman dijalankan berulang untuk memperbarui data.
@@ -329,6 +330,8 @@ Catatan penting:
    - Di HTTP biasa: gambar otomatis diunduh; di popup juga muncul pratinjau yang bisa
      ditekan lama untuk disimpan/dibagikan.
    - Tombol **Unduh** di popup selalu menyimpan PNG.
+   - Isi gambar: data formasi, seluruh persyaratan (tidak dipotong), catatan informasi
+     resmi SSCASN, dan footer "Ingin self-host? Fork repo di GitHub" beserta URL repo.
 5. Jumlah baris per halaman dibatasi ke `10`, `20`, `50`, atau `100`.
 
 Nama file gambar: `formasi-<nama-jabatan>-cpns2026.pilopa.my.id.png`.

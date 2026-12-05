@@ -583,6 +583,9 @@ if ($pdo) {
         }
         .container { max-width: 1520px; margin: 0 auto; padding: 24px 16px 40px; }
         .page-header { margin-bottom: 18px; }
+        .page-header .row { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+        .page-header .col-7 { flex: 1 1 auto; min-width: 0; }
+        .page-header .col-5 { flex: 0 0 auto; display: flex; justify-content: flex-end; padding-top: 6px; }
         .page-title-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 12px; }
         .page-header h1 { margin: 0 0 4px; font-size: 28px; color: #111827; }
         .page-header p { margin: 0; color: var(--muted); }
@@ -592,8 +595,7 @@ if ($pdo) {
         .top-actions {
             display: flex;
             justify-content: flex-end;
-            margin-top: -50px;
-            /*margin: 0 0 0 0px;*/
+            margin: 0;
         }
         .github-fork {
             display: inline-flex;
@@ -626,11 +628,15 @@ if ($pdo) {
         .github-fork-sub { font-size: 10.5px; font-weight: 500; color: rgba(255, 255, 255, 0.72); white-space: nowrap; }
         .github-fork-arrow { width: 12px; height: 12px; flex: none; opacity: 0.7; }
         @keyframes github-fork-in {
-            from { opacity: 0; translate: 0 -6px; }
-            to { opacity: 1; translate: 0 0; }
+            from { opacity: 0; transform: translateY(-6px); }
+            to { opacity: 1; transform: translateY(0); }
         }
         @media (prefers-reduced-motion: reduce) {
             .github-fork { animation: none; }
+        }
+        @media (max-width: 800px) {
+            .page-header .row { flex-direction: column; align-items: stretch; gap: 10px; }
+            .page-header .col-5 { justify-content: flex-start; padding-top: 0; }
         }
         @media (max-width: 600px) {
             .github-fork { gap: 8px; padding: 8px 12px 8px 10px; }
@@ -1086,7 +1092,24 @@ if ($pdo) {
                 <p>Portal pencarian formasi CASN. Gunakan filter di bawah untuk menemukan formasi yang sesuai.</p>
             </div>
             <div class="col-5">
-
+                <!--<div class="top-actions">
+                    <a class="github-fork"
+                       href="https://github.com/v3nd3tt4/apiformasicpns2026"
+                       target="_blank" rel="noopener noreferrer"
+                       title="Fork proyek ini di GitHub untuk self-hosted"
+                       aria-label="Fork proyek ini di GitHub untuk self-hosted (membuka tab baru)">
+                        <svg class="github-fork-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+                            <path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/>
+                        </svg>
+                        <span class="github-fork-text">
+                            <span class="github-fork-label">Fork di GitHub</span>
+                            <span class="github-fork-sub">Self-host gratis</span>
+                        </span>
+                        <svg class="github-fork-arrow" viewBox="0 0 12 12" fill="none" aria-hidden="true" focusable="false">
+                            <path d="M3.5 1.5h7v7M10.5 1.5 1.5 10.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                        </svg>
+                    </a>
+                </div>-->
             </div>
         </div>
 
@@ -1716,28 +1739,35 @@ if ($pdo) {
         if (!syarat.length) {
             block('Tidak ada data persyaratan.', { size: 24, color: '#6b7280', lh: 32 });
         } else {
-            var maxShow = 5;
-            syarat.slice(0, maxShow).forEach(function (s, idx) {
+            // Tampilkan seluruh persyaratan tanpa dipotong
+            syarat.forEach(function (s, idx) {
                 setFont(24, '400');
                 var lines = wrapLines(measure, s.nama, CW - 48);
-                if (lines.length > 3) {
-                    lines = lines.slice(0, 3);
-                    lines[2] = lines[2].replace(/\s+\S*$/, '') + '…';
-                }
                 push([String(idx + 1) + '.'], PAD, y, 24, '700', '#1a73e8', 34);
                 push(lines, PAD + 48, y, 24, '400', '#374151', 34);
                 y += lines.length * 34 + 16;
             });
-            if (syarat.length > maxShow) {
-                block('+ ' + (syarat.length - maxShow) + ' persyaratan lainnya', { size: 22, color: '#6b7280', lh: 30, mb: 4 });
-            }
         }
 
         divider(18, 24);
         block(OFFICIAL_TEXT, { size: 20, color: '#374151', lh: 28, mb: 14 });
         push(['Diperbarui: ' + text(d.updated_at || d.created_at)], PAD, y, 20, '400', '#6b7280', 28);
         push(['Sumber: cpns2026.pilopa.my.id'], W - PAD, y, 20, '700', '#1a73e8', 28, 'right');
-        y += 28;
+        y += 28 + 22;
+
+        // Footer ajakan self-host, sama seperti footer di halaman web
+        var selfHostText = 'Ingin self-host? Fork repo di GitHub — gratis dan terbuka.';
+        var selfHostUrl = 'https://github.com/v3nd3tt4/apiformasicpns2026';
+        setFont(23, '600');
+        var selfHostLines = wrapLines(measure, selfHostText, CW - 48);
+        setFont(22, '700');
+        var selfHostUrlLines = wrapLines(measure, selfHostUrl, CW - 48);
+        var footPad = 20;
+        var footH = footPad * 2 + selfHostLines.length * 31 + 8 + selfHostUrlLines.length * 29;
+        ops.push({ type: 'box', x: PAD, y: y, w: CW, h: footH, r: 14, bg: '#f8fafc', stroke: '#e5e7eb' });
+        push(selfHostLines, PAD + 24, y + footPad, 23, '600', '#111827', 31);
+        push(selfHostUrlLines, PAD + 24, y + footPad + selfHostLines.length * 31 + 8, 22, '700', '#1a73e8', 29);
+        y += footH + 28;
 
         var H = y + 40;
         var canvas = document.createElement('canvas');
@@ -1788,6 +1818,15 @@ if ($pdo) {
                 ctx.textAlign = 'left';
                 ctx.textBaseline = 'middle';
                 ctx.fillText(op.text, op.x + 18, op.y + op.h / 2);
+            } else if (op.type === 'box') {
+                roundRect(ctx, op.x, op.y, op.w, op.h, op.r);
+                ctx.fillStyle = op.bg;
+                ctx.fill();
+                if (op.stroke) {
+                    ctx.strokeStyle = op.stroke;
+                    ctx.lineWidth = 2;
+                    ctx.stroke();
+                }
             }
         });
 

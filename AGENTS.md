@@ -69,10 +69,11 @@ Gotchas:
 - "Bagikan Gambar"/"Unduh" render a PNG client-side with the Canvas API (`buildShareCanvas`), not a
   server image library. The per-row "Bagikan" button (`.btn-share-row`) reuses the same path: it
   fetches `action=detail` for that id, then shares/downloads, with a toast for status. Images include
-  the `cpns2026.pilopa.my.id` watermark and the official notice
-  "Informasi resmi dapat dilihat di https://sscasn.bkn.go.id/daftar-formasi/". Web Share API is used
-  when available, otherwise the file is downloaded. Keep that fallback working — desktop browsers
-  often lack file share, and Web Share needs HTTPS/localhost.
+  the `cpns2026.pilopa.my.id` watermark, the official notice
+  "Informasi resmi dapat dilihat di https://sscasn.bkn.go.id/daftar-formasi/", **every** persyaratan
+  (do not truncate or cap the list/line count), and a self-host footer pointing to the GitHub repo.
+  Web Share API is used when available, otherwise the file is downloaded. Keep that fallback working
+  — desktop browsers often lack file share, and Web Share needs HTTPS/localhost.
 - All output of user data goes through `h()`; LIKE values through `like_escape()`; queries are PDO
   prepared statements. Preserve this.
 - `per_page` is restricted to `10, 20, 50, 100`; anything else resets to 20.
