@@ -1,0 +1,4 @@
+# Jangan sajikan file .env lewat web server (Apache/Laragon).
+<FilesMatch "^\.env">
+    Require all denied
+</FilesMatch>

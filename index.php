@@ -8,6 +8,36 @@
 declare(strict_types=1);
 mb_internal_encoding('UTF-8');
 
+/**
+ * Muat variabel dari file .env (format KEY=VALUE) bila ada.
+ * Variabel environment yang sudah diset tidak ditimpa; nilai kosong diabaikan.
+ */
+function load_env_file(string $path): void
+{
+    if (!is_file($path) || !is_readable($path)) return;
+    $lines = file($path, FILE_IGNORE_NEW_LINES);
+    if ($lines === false) return;
+    foreach ($lines as $line) {
+        $line = trim($line);
+        if (str_starts_with($line, "\xEF\xBB\xBF")) $line = trim(substr($line, 3)); // BOM UTF-8
+        if ($line === '' || $line[0] === '#') continue;
+        if (str_starts_with($line, 'export ')) $line = trim(substr($line, 7));
+        $pos = strpos($line, '=');
+        if ($pos === false) continue;
+        $key = trim(substr($line, 0, $pos));
+        $val = trim(substr($line, $pos + 1));
+        if ($key === '' || getenv($key) !== false) continue;
+        $len = strlen($val);
+        if ($len >= 2 && (($val[0] === '"' && $val[$len - 1] === '"') || ($val[0] === "'" && $val[$len - 1] === "'"))) {
+            $val = substr($val, 1, -1);
+        }
+        if ($val === '') continue;
+        putenv($key . '=' . $val);
+    }
+}
+
+load_env_file(__DIR__ . '/.env');
+
 $db = [
     'host' => getenv('DB_HOST') ?: '127.0.0.1',
     'port' => getenv('DB_PORT') ?: '3306',
@@ -268,6 +298,62 @@ if ($action === 'options') {
     exit;
 }
 
+// --- AJAX endpoint detail formasi + persyaratan (popup) ---
+if ($action === 'detail') {
+    header('Content-Type: application/json; charset=utf-8');
+    if (!$pdo) {
+        http_response_code(503);
+        echo json_encode(['error' => $dbError ?: 'Koneksi database gagal.'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    $id = trim((string)($_GET['id'] ?? ''));
+    if ($id === '') {
+        http_response_code(400);
+        echo json_encode(['error' => 'Parameter id wajib diisi.'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    try {
+        $stmt = $pdo->prepare(
+            "SELECT id, event_id, nama_event, rekrutmen_id, instansi, jenis_pengadaan, jenis_formasi,
+                    periode, jabatan_kode, nama_jabatan, group_pendidikan, nama_pendidikan,
+                    lokasi_formasi, is_disabilitas, jumlah, usia_min, usia_max, jobdesc,
+                    penghasilan_min, penghasilan_max, is_butuh_str, created_at, updated_at
+             FROM formasi WHERE id = :id LIMIT 1"
+        );
+        $stmt->execute([':id' => $id]);
+        $row = $stmt->fetch();
+        if (!$row) {
+            http_response_code(404);
+            echo json_encode(['error' => 'Formasi tidak ditemukan.'], JSON_UNESCAPED_UNICODE);
+            exit;
+        }
+
+        // Samakan dengan tabel: daerah selalu hasil derive dari lokasi_formasi
+        $row['daerah'] = derive_daerah((string)($row['lokasi_formasi'] ?? ''));
+
+        $persyaratan = [];
+        try {
+            $stmtP = $pdo->prepare(
+                "SELECT p.nama, p.mandatory
+                 FROM formasi_persyaratan fp
+                 JOIN persyaratan p ON p.id = fp.persyaratan_id
+                 WHERE fp.formasi_id = :id
+                 ORDER BY p.mandatory DESC, p.nama ASC"
+            );
+            $stmtP->execute([':id' => $id]);
+            $persyaratan = $stmtP->fetchAll();
+        } catch (Throwable $e) {
+            // Tabel persyaratan belum ada / belum diimpor -> tampilkan daftar kosong
+        }
+
+        echo json_encode(['data' => $row, 'persyaratan' => $persyaratan], JSON_UNESCAPED_UNICODE);
+    } catch (Throwable $e) {
+        http_response_code(500);
+        echo json_encode(['error' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
+    }
+    exit;
+}
+
 // --- Ambil opsi filter (distinct, nilai kecil) ---
 $optInstansi = $optJenisPengadaan = $optJenisFormasi = $optGroupPendidikan = [];
 if ($pdo) {
@@ -497,8 +583,10 @@ if ($pdo) {
         }
         .container { max-width: 1520px; margin: 0 auto; padding: 24px 16px 40px; }
         .page-header { margin-bottom: 18px; }
+        .page-title-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 12px; }
         .page-header h1 { margin: 0 0 4px; font-size: 28px; color: #111827; }
         .page-header p { margin: 0; color: var(--muted); }
+        .updated-at { font-size: 12px; color: var(--muted); white-space: nowrap; }
         .card {
             background: var(--card);
             border: 1px solid var(--line);
@@ -681,30 +769,181 @@ if ($pdo) {
         }
         .empty { padding: 32px 16px; text-align: center; color: var(--muted); }
         .note { font-size: 12px; color: var(--muted); margin-top: 10px; }
+        .note a { color: var(--primary); }
 
-        .sync-grid {
-            display: grid;
-            grid-template-columns: repeat(3, minmax(0, 1fr));
-            gap: 12px;
+        /* Tombol & modal detail */
+        .btn-detail {
+            padding: 5px 11px;
+            border: 1px solid #bfdbfe;
+            border-radius: 6px;
+            background: var(--accent);
+            color: #1e40af;
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+            white-space: nowrap;
         }
-        .sync-item {
+        .btn-detail:hover { background: #dbeafe; border-color: #93c5fd; }
+        .row-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+        .btn-share-row {
+            padding: 5px 11px;
+            border: 1px solid #d1d5db;
+            border-radius: 6px;
+            background: #fff;
+            color: #374151;
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+            white-space: nowrap;
+        }
+        .btn-share-row:hover { background: #f9fafb; }
+        .btn-share-row[disabled] { opacity: 0.6; cursor: progress; }
+        .toast {
+            position: fixed;
+            left: 50%;
+            bottom: 24px;
+            transform: translateX(-50%);
+            z-index: 1200;
+            max-width: calc(100% - 32px);
+            padding: 10px 16px;
+            border-radius: 8px;
+            background: #111827;
+            color: #fff;
+            font-size: 13px;
+            box-shadow: 0 8px 24px rgba(0,0,0,0.22);
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.2s ease;
+        }
+        .toast.show { opacity: 1; }
+        .toast.error { background: var(--danger); }
+        body.modal-open { overflow: hidden; }
+        .modal {
+            position: fixed;
+            inset: 0;
+            z-index: 1000;
+            display: none;
+        }
+        .modal.is-open { display: block; }
+        .modal-backdrop {
+            position: absolute;
+            inset: 0;
+            background: rgba(15, 23, 42, 0.55);
+        }
+        .modal-dialog {
+            position: relative;
+            max-width: 900px;
+            width: calc(100% - 32px);
+            max-height: calc(100vh - 64px);
+            margin: 32px auto;
+            background: #fff;
+            border-radius: 12px;
+            box-shadow: 0 20px 50px rgba(15, 23, 42, 0.25);
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+        .modal-head {
+            display: flex;
+            align-items: flex-start;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 16px 20px;
+            border-bottom: 1px solid var(--line);
+            background: #f8fafc;
+        }
+        .modal-head h2 { margin: 0; font-size: 18px; color: #111827; }
+        .modal-head .modal-sub { margin: 3px 0 0; font-size: 13px; color: var(--muted); }
+        .modal-close {
+            border: 0;
+            background: transparent;
+            font-size: 26px;
+            line-height: 1;
+            color: #6b7280;
+            cursor: pointer;
+            padding: 0 2px;
+        }
+        .modal-close:hover { color: #111827; }
+        .modal-body { padding: 20px; overflow-y: auto; flex: 1 1 auto; min-height: 0; }
+        .detail-grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 12px 18px;
+        }
+        .detail-item { min-width: 0; }
+        .detail-item.full { grid-column: 1 / -1; }
+        .detail-label {
+            font-size: 11px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.03em;
+            color: var(--muted);
+            margin-bottom: 3px;
+        }
+        .detail-value { font-size: 14px; color: #111827; word-break: break-word; }
+        .detail-value.pre { white-space: pre-line; line-height: 1.55; }
+        .detail-section-title {
+            margin: 22px 0 10px;
+            padding-top: 16px;
+            border-top: 1px solid var(--line);
+            font-size: 14px;
+            font-weight: 700;
+            color: #374151;
+        }
+        .syarat-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+        .syarat-item {
+            display: flex;
+            gap: 10px;
+            align-items: flex-start;
+            padding: 10px 12px;
             background: #f8fafc;
             border: 1px solid var(--line);
             border-radius: 8px;
-            padding: 12px 14px;
+            font-size: 13px;
         }
-        .sync-label {
+        .syarat-item .badge { flex: 0 0 auto; }
+        .detail-loading, .detail-error { padding: 24px 8px; text-align: center; color: var(--muted); }
+        .detail-error { color: var(--danger); }
+        .modal-foot {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 10px;
+            padding: 12px 20px;
+            border-top: 1px solid var(--line);
+            background: #f8fafc;
+        }
+        .modal-foot .btn { padding: 8px 15px; font-size: 13px; }
+        .modal-foot .btn[disabled] { opacity: 0.5; cursor: not-allowed; }
+        .modal-foot .watermark { margin-left: auto; font-size: 12px; font-weight: 700; color: var(--primary); }
+        .share-status { flex: 1 1 100%; font-size: 12px; color: var(--muted); }
+        .share-status:empty { display: none; }
+        .share-status.error { color: var(--danger); }
+        .share-preview { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+        .share-preview img {
+            display: block;
+            width: 100%;
+            height: auto;
+            border: 1px solid var(--line);
+            border-radius: 8px;
+        }
+        @media (max-width: 700px) {
+            .detail-grid { grid-template-columns: 1fr; }
+            .modal-dialog { margin: 12px auto; max-height: calc(100vh - 24px); }
+            .modal-foot .btn { flex: 1 1 45%; }
+            .modal-foot .watermark { flex: 1 1 100%; margin-left: 0; text-align: right; }
+        }
+
+        .site-footer {
+            max-width: 1520px;
+            margin: 0 auto 28px;
+            padding: 0 16px;
+            text-align: center;
             font-size: 12px;
             color: var(--muted);
-            margin-bottom: 4px;
-            font-weight: 600;
         }
-        .sync-value {
-            font-size: 18px;
-            font-weight: 700;
-            color: #111827;
-        }
-        .sync-value.small { font-size: 14px; font-weight: 600; }
+        .site-footer strong { color: var(--primary); }
+        .site-footer a { color: var(--primary); }
 
         /* Select2 tweaks agar selaras dengan form */
         .select2-container .select2-selection--single {
@@ -734,10 +973,50 @@ if ($pdo) {
         }
         @media (max-width: 800px) {
             .filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+            /* Tabel berubah menjadi kartu agar tidak perlu scroll horizontal */
+            .table-wrap { overflow: visible; border: 0; border-radius: 0; }
+            table { display: block; min-width: 0; font-size: 14px; }
+            thead { display: none; }
+            tbody { display: block; }
+            tbody tr {
+                display: block;
+                background: #fff;
+                border: 1px solid var(--line);
+                border-radius: 10px;
+                padding: 12px 14px;
+                margin-bottom: 12px;
+                box-shadow: 0 1px 2px rgba(0,0,0,0.04);
+            }
+            tbody tr:hover td { background: transparent; }
+            tbody tr:last-child td { border-bottom: 0; }
+            tbody td {
+                display: block;
+                border: 0;
+                padding: 5px 0;
+                text-align: left;
+            }
+            tbody td::before {
+                content: attr(data-label);
+                display: block;
+                font-size: 10px;
+                font-weight: 700;
+                letter-spacing: 0.03em;
+                text-transform: uppercase;
+                color: var(--muted);
+                margin-bottom: 2px;
+            }
+            tbody td[data-label=""]::before, tbody td:not([data-label])::before { display: none; }
+            tbody td.col-no { display: none; }
+            tbody td.num { text-align: left; }
+            tbody td.col-aksi { padding-top: 10px; }
+            tbody td.col-aksi .row-actions { display: flex; gap: 8px; }
+            tbody td.col-aksi .row-actions button { flex: 1 1 0; padding: 10px; font-size: 13px; }
+            .empty { padding: 24px 8px; }
         }
         @media (max-width: 600px) {
             .filters { grid-template-columns: 1fr; }
-            .sync-grid { grid-template-columns: 1fr; }
+            .page-header h1 { font-size: 23px; }
             .actions-row { flex-direction: column; align-items: stretch; }
             .per-page { width: 100%; }
         }
@@ -746,7 +1025,12 @@ if ($pdo) {
 <body>
 <div class="container">
     <div class="page-header">
-        <h1>Data Formasi CASN</h1>
+        <div class="page-title-row">
+            <h1>Data Formasi CASN</h1>
+            <?php if (!empty($syncInfo['terakhir_diperbarui'])): ?>
+                <span class="updated-at" title="Terakhir diperbarui">Diperbarui <?= h((string)$syncInfo['terakhir_diperbarui']) ?></span>
+            <?php endif; ?>
+        </div>
         <p>Portal pencarian formasi CASN. Gunakan filter di bawah untuk menemukan formasi yang sesuai.</p>
     </div>
 
@@ -754,39 +1038,9 @@ if ($pdo) {
         <div class="error">
             <strong>Gagal memuat data.</strong><br>
             <?= h($dbError) ?><br>
-            <span class="muted">Pastikan database sudah diimport (<code>python import_formasi.py --file data_formasi.json</code>) dan konfigurasi DB benar.</span>
+            <span class="muted">Pastikan database sudah diimport (<code>python getFormasi.py --file data_formasi.json</code>) dan konfigurasi DB benar.</span>
         </div>
     <?php endif; ?>
-
-    <div class="card">
-        <div class="card-title">Informasi Data</div>
-        <div class="sync-grid">
-            <div class="sync-item">
-                <div class="sync-label">Terakhir Diperbarui</div>
-                <div class="sync-value small">
-                    <?php
-                        $lastUpdate = $syncInfo['terakhir_diperbarui'] ?? null;
-                        echo $lastUpdate ? h((string)$lastUpdate) : '-';
-                    ?>
-                </div>
-            </div>
-            <div class="sync-item">
-                <div class="sync-label">Jumlah Formasi Terkini</div>
-                <div class="sync-value"><?= number_format((int)($syncInfo['jumlah_formasi'] ?? 0), 0, ',', '.') ?></div>
-            </div>
-            <div class="sync-item">
-                <div class="sync-label">Total Kebutuhan (Orang)</div>
-                <div class="sync-value"><?= number_format((int)($syncInfo['total_kebutuhan'] ?? 0), 0, ',', '.') ?></div>
-            </div>
-        </div>
-        <div class="note" style="margin-top:8px;">
-            <?php if (!empty($syncInfo['sumber_file'])): ?>
-                Sumber: <code><?= h((string)$syncInfo['sumber_file']) ?></code>
-            <?php else: ?>
-                Data diambil dari tabel <code>formasi</code>. Jalankan <code>python getFormasi.py</code> (atau <code>python getFormasi.py --skip-download --file data_formasi.json</code>) untuk memperbarui metadata sinkronisasi.
-            <?php endif; ?>
-        </div>
-    </div>
 
     <div class="card">
         <div class="card-title">Filter Pencarian</div>
@@ -920,11 +1174,12 @@ if ($pdo) {
                         <th class="num">Formasi</th>
                         <th class="num">Usia</th>
                         <th>Penghasilan</th>
+                        <!--<th style="width:150px;">Aksi</th>-->
                     </tr>
                 </thead>
                 <tbody>
                 <?php if (!$rows): ?>
-                    <tr><td colspan="9" class="empty">Tidak ada data yang cocok dengan filter.</td></tr>
+                    <tr><td colspan="10" class="empty">Tidak ada data yang cocok dengan filter.</td></tr>
                 <?php else: ?>
                     <?php $no = $offset + 1; foreach ($rows as $r): ?>
                         <?php
@@ -933,37 +1188,55 @@ if ($pdo) {
                             if ($daerahTampil === '') $daerahTampil = 'Pusat';
                         ?>
                         <tr>
-                            <td class="num muted"><?= $no++ ?></td>
-                            <td>
+                            <td class="num muted col-no" data-label="No"><?= $no++ ?></td>
+                            <td data-label="Instansi">
                                 <div><?= h($r['instansi']) ?></div>
                                 <div class="muted" style="font-size:12px; margin-top:2px;"><?= h($r['jabatan_kode'] ?? '') ?></div>
+                                <div class="row-actions">
+                                    <button type="button" class="btn-detail"
+                                            data-id="<?= h((string)$r['id']) ?>"
+                                            title="Lihat detail lengkap">Detail</button>
+                                    <button type="button" class="btn-share-row"
+                                            data-id="<?= h((string)$r['id']) ?>"
+                                            title="Bagikan atau unduh gambar formasi">Bagikan</button>
+                                </div>
                             </td>
-                            <td>
+                            <td data-label="Jabatan">
                                 <div class="jabatan"><?= highlight($r['nama_jabatan'] ?? '', $jabatan !== '' ? [$jabatan] : []) ?></div>
                             </td>
-                            <td>
+                            <td data-label="Lokasi (Daerah)">
                                 <div class="lokasi" style="font-size:13px; color:#1f2937; font-weight:600;"><?= highlight($daerahTampil, $daerah !== '' ? [$daerah] : []) ?></div>
                                 <div class="lokasi-full"><?= highlight((string)($r['lokasi_formasi'] ?? ''), $daerah !== '' ? [$daerah] : []) ?></div>
                             </td>
-                            <td>
+                            <td data-label="Jenis">
                                 <div><span class="badge gray"><?= h($r['jenis_pengadaan'] ?: '-') ?></span></div>
                                 <div style="margin-top:4px;"><span class="badge"><?= h($r['jenis_formasi'] ?: '-') ?></span></div>
                                 <?php if ((string)$r['is_butuh_str'] === '1'): ?>
                                     <div style="margin-top:4px;"><span class="badge green">Butuh STR</span></div>
                                 <?php endif; ?>
                             </td>
-                            <td>
+                            <td data-label="Pendidikan">
                                 <div style="font-weight:600; font-size:12px; margin-bottom:3px;"><?= highlight((string)($r['group_pendidikan'] ?? '-'), $groupPendidikan !== '' ? [$groupPendidikan] : []) ?></div>
                                 <div class="pendidikan"><?= highlight((string)($r['nama_pendidikan'] ?? ''), $pendidikan !== '' ? [$pendidikan] : []) ?></div>
                             </td>
-                            <td class="num"><strong><?= number_format((int)($r['jumlah'] ?? 0), 0, ',', '.') ?></strong></td>
-                            <td class="num muted" style="white-space:nowrap;">
+                            <td class="num" data-label="Formasi"><strong><?= number_format((int)($r['jumlah'] ?? 0), 0, ',', '.') ?></strong></td>
+                            <td class="num muted" data-label="Usia" style="white-space:nowrap;">
                                 <?= h((string)($r['usia_min'] ?? '-')) ?> - <?= h((string)($r['usia_max'] ?? '-')) ?> th
                             </td>
-                            <td style="white-space:nowrap; font-size:12px;">
+                            <td data-label="Penghasilan" style="white-space:nowrap; font-size:12px;">
                                 <div><?= h(fmt_rupiah($r['penghasilan_min'])) ?></div>
                                 <div class="muted">s/d <?= h(fmt_rupiah($r['penghasilan_max'])) ?></div>
                             </td>
+                            <!--<td class="col-aksi" data-label="">
+                                <div class="row-actions">
+                                    <button type="button" class="btn-detail"
+                                            data-id="<?= h((string)$r['id']) ?>"
+                                            title="Lihat detail lengkap">Detail</button>
+                                    <button type="button" class="btn-share-row"
+                                            data-id="<?= h((string)$r['id']) ?>"
+                                            title="Bagikan atau unduh gambar formasi">Bagikan</button>
+                                </div>
+                            </td>-->
                         </tr>
                     <?php endforeach; ?>
                 <?php endif; ?>
@@ -995,6 +1268,34 @@ if ($pdo) {
         <?php endif; ?>
 
         <div class="note">Tip: pada filter <strong>Jurusan Pendidikan</strong>, ketik nama jurusan (mis. "Hukum", "Informatika", "Keperawatan") lalu pilih dari daftar.</div>
+    </div>
+</div>
+
+<footer class="site-footer">
+    <span>&copy; <?= date('Y') ?> <strong>cpns2026.pilopa.my.id</strong> &middot; Sumber data: SSCASN/BKN &middot;
+        Informasi resmi: <a href="https://sscasn.bkn.go.id/daftar-formasi/" target="_blank" rel="noopener noreferrer">sscasn.bkn.go.id/daftar-formasi</a></span>
+</footer>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<!-- Modal detail formasi + persyaratan -->
+<div class="modal" id="detailModal" aria-hidden="true">
+    <div class="modal-backdrop" data-close></div>
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="detailTitle">
+        <div class="modal-head">
+            <div>
+                <h2 id="detailTitle">Detail Formasi</h2>
+                <p class="modal-sub" id="detailSub"></p>
+            </div>
+            <button type="button" class="modal-close" data-close aria-label="Tutup">&times;</button>
+        </div>
+        <div class="modal-body" id="detailBody"></div>
+        <div class="modal-foot">
+            <button type="button" class="btn btn-primary" id="btnShareImage" disabled>Bagikan Gambar</button>
+            <button type="button" class="btn btn-secondary" id="btnDownloadImage" disabled>Unduh</button>
+            <span class="watermark">cpns2026.pilopa.my.id</span>
+            <div class="share-status" id="shareStatus" role="status" aria-live="polite"></div>
+        </div>
     </div>
 </div>
 
@@ -1062,6 +1363,529 @@ if ($pdo) {
     // Auto-submit saat per_page berubah
     $('#per_page').on('change', function () {
         document.getElementById('filterForm').submit();
+    });
+
+    // --- Modal detail formasi + persyaratan ---
+    var modal = document.getElementById('detailModal');
+    var modalBody = document.getElementById('detailBody');
+    var modalSub = document.getElementById('detailSub');
+    var lastFocus = null;
+    var lastDetail = null;
+    var shareStatusEl = document.getElementById('shareStatus');
+    var btnShare = document.getElementById('btnShareImage');
+    var btnDownload = document.getElementById('btnDownloadImage');
+    var toastEl = document.getElementById('toast');
+    var toastTimer = null;
+    var OFFICIAL_URL = 'https://sscasn.bkn.go.id/daftar-formasi/';
+    var OFFICIAL_TEXT = 'Informasi resmi dapat dilihat di ' + OFFICIAL_URL;
+
+    function make(tag, cls, value) {
+        var e = document.createElement(tag);
+        if (cls) e.className = cls;
+        if (value !== undefined) e.textContent = value;
+        return e;
+    }
+    function text(v) {
+        return (v === null || v === undefined || v === '') ? '-' : String(v);
+    }
+    function fmtNum(v) {
+        if (v === null || v === undefined || v === '') return '-';
+        var n = Number(v);
+        return isNaN(n) ? String(v) : n.toLocaleString('id-ID');
+    }
+    function fmtRp(v) {
+        if (v === null || v === undefined || v === '') return '-';
+        var n = Number(v);
+        return isNaN(n) ? String(v) : 'Rp ' + n.toLocaleString('id-ID');
+    }
+    function addItem(grid, label, value, opts) {
+        opts = opts || {};
+        var box = make('div', 'detail-item' + (opts.full ? ' full' : ''));
+        box.appendChild(make('div', 'detail-label', label));
+        box.appendChild(make('div', 'detail-value' + (opts.pre ? ' pre' : ''), value));
+        grid.appendChild(box);
+    }
+    function openModal() {
+        lastFocus = document.activeElement;
+        modal.classList.add('is-open');
+        modal.setAttribute('aria-hidden', 'false');
+        document.body.classList.add('modal-open');
+        var closeBtn = modal.querySelector('.modal-close');
+        if (closeBtn) closeBtn.focus();
+    }
+    function closeModal() {
+        modal.classList.remove('is-open');
+        modal.setAttribute('aria-hidden', 'true');
+        document.body.classList.remove('modal-open');
+        clearSharePreview();
+        if (lastFocus && lastFocus.focus) lastFocus.focus();
+    }
+    function setShareStatus(msg, isError) {
+        shareStatusEl.textContent = msg || '';
+        shareStatusEl.classList.toggle('error', !!isError);
+    }
+    function showToast(msg, isError) {
+        if (!toastEl) return;
+        toastEl.textContent = msg;
+        toastEl.classList.toggle('error', !!isError);
+        toastEl.classList.add('show');
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(function () {
+            toastEl.classList.remove('show');
+        }, 3500);
+    }
+    function setShareEnabled(on) {
+        btnShare.disabled = !on;
+        btnDownload.disabled = !on;
+    }
+    function showLoading() {
+        lastDetail = null;
+        clearSharePreview();
+        setShareStatus('', false);
+        setShareEnabled(false);
+        modalSub.textContent = '';
+        modalBody.innerHTML = '';
+        modalBody.appendChild(make('div', 'detail-loading', 'Memuat detail...'));
+    }
+    function renderDetail(payload) {
+        var d = payload.data || {};
+        var syarat = payload.persyaratan || [];
+
+        modalSub.textContent = [d.instansi, d.nama_jabatan].filter(Boolean).join(' — ');
+        modalBody.innerHTML = '';
+
+        var grid = make('div', 'detail-grid');
+        addItem(grid, 'Instansi', text(d.instansi));
+        addItem(grid, 'Nama Jabatan', text(d.nama_jabatan));
+        addItem(grid, 'Kode Jabatan', text(d.jabatan_kode));
+        addItem(grid, 'Jenis Pengadaan', text(d.jenis_pengadaan));
+        addItem(grid, 'Jenis Formasi', text(d.jenis_formasi));
+        addItem(grid, 'Periode', text(d.periode));
+        addItem(grid, 'Jenjang Pendidikan', text(d.group_pendidikan));
+        addItem(grid, 'Jurusan Pendidikan', text(d.nama_pendidikan), { full: true });
+        addItem(grid, 'Daerah', text(d.daerah));
+        addItem(grid, 'Lokasi Formasi', text(d.lokasi_formasi), { full: true });
+        addItem(grid, 'Jumlah Formasi', fmtNum(d.jumlah));
+        addItem(grid, 'Usia', (d.usia_min == null && d.usia_max == null)
+            ? '-' : (text(d.usia_min) + ' - ' + text(d.usia_max) + ' tahun'));
+        addItem(grid, 'Penghasilan', fmtRp(d.penghasilan_min) + ' s/d ' + fmtRp(d.penghasilan_max));
+        addItem(grid, 'Butuh STR', String(d.is_butuh_str) === '1' ? 'Ya' : 'Tidak');
+        addItem(grid, 'Disabilitas', String(d.is_disabilitas) === '1' ? 'Ya' : 'Tidak');
+        addItem(grid, 'Nama Event', text(d.nama_event), { full: true });
+        addItem(grid, 'Event ID', text(d.event_id));
+        addItem(grid, 'Rekrutmen ID', text(d.rekrutmen_id));
+        addItem(grid, 'ID Formasi', text(d.id), { full: true });
+        addItem(grid, 'Jobdesc', text(d.jobdesc), { full: true, pre: true });
+        addItem(grid, 'Dibuat', text(d.created_at));
+        addItem(grid, 'Diperbarui', text(d.updated_at));
+        modalBody.appendChild(grid);
+
+        modalBody.appendChild(make('div', 'detail-section-title', 'Persyaratan (' + syarat.length + ')'));
+        if (!syarat.length) {
+            modalBody.appendChild(make('div', 'note', 'Tidak ada data persyaratan untuk formasi ini.'));
+        } else {
+            var ul = make('ul', 'syarat-list');
+            syarat.forEach(function (s) {
+                var wajib = String(s.mandatory) === '1';
+                var li = make('li', 'syarat-item');
+                li.appendChild(make('span', 'badge' + (wajib ? '' : ' gray'), wajib ? 'Wajib' : 'Opsional'));
+                li.appendChild(make('span', '', text(s.nama)));
+                ul.appendChild(li);
+            });
+            modalBody.appendChild(ul);
+        }
+
+        var official = make('div', 'note');
+        official.appendChild(document.createTextNode('Informasi resmi dapat dilihat di '));
+        var officialLink = document.createElement('a');
+        officialLink.href = OFFICIAL_URL;
+        officialLink.target = '_blank';
+        officialLink.rel = 'noopener noreferrer';
+        officialLink.textContent = OFFICIAL_URL;
+        official.appendChild(officialLink);
+        modalBody.appendChild(official);
+
+        lastDetail = payload;
+        setShareEnabled(true);
+        setShareStatus('', false);
+    }
+
+    // --- Gambar share (canvas) ---
+    function roundRect(ctx, x, y, w, h, r) {
+        var radius = Math.min(r, h / 2);
+        ctx.beginPath();
+        ctx.moveTo(x + radius, y);
+        ctx.lineTo(x + w - radius, y);
+        ctx.arcTo(x + w, y, x + w, y + radius, radius);
+        ctx.lineTo(x + w, y + h - radius);
+        ctx.arcTo(x + w, y + h, x + w - radius, y + h, radius);
+        ctx.lineTo(x + radius, y + h);
+        ctx.arcTo(x, y + h, x, y + h - radius, radius);
+        ctx.lineTo(x, y + radius);
+        ctx.arcTo(x, y, x + radius, y, radius);
+        ctx.closePath();
+    }
+    function wrapLines(ctx, value, maxWidth) {
+        var str = String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
+        if (!str) return ['-'];
+        var lines = [];
+        var line = '';
+        function put(word) {
+            var test = line ? line + ' ' + word : word;
+            if (ctx.measureText(test).width <= maxWidth) { line = test; return; }
+            if (line) { lines.push(line); line = ''; }
+            if (ctx.measureText(word).width <= maxWidth) { line = word; return; }
+            var chunk = '';
+            for (var i = 0; i < word.length; i++) {
+                var t = chunk + word[i];
+                if (ctx.measureText(t).width > maxWidth && chunk) {
+                    lines.push(chunk);
+                    chunk = word[i];
+                } else {
+                    chunk = t;
+                }
+            }
+            line = chunk;
+        }
+        str.split(' ').forEach(put);
+        if (line) lines.push(line);
+        return lines;
+    }
+    function buildShareCanvas(d, syarat) {
+        var W = 1080, PAD = 64, CW = W - PAD * 2;
+        var FONT = '"Segoe UI", Roboto, Arial, sans-serif';
+        var measure = document.createElement('canvas').getContext('2d');
+        var ops = [];
+        var y = 96;
+
+        function setFont(size, weight) {
+            measure.font = (weight || '400') + ' ' + size + 'px ' + FONT;
+        }
+        function push(lines, x, top, size, weight, color, lh, align) {
+            ops.push({ type: 'text', lines: lines, x: x, y: top, size: size, weight: weight, color: color, lh: lh, align: align || 'left' });
+        }
+        function block(value, opts) {
+            opts = opts || {};
+            var size = opts.size || 26;
+            var weight = opts.weight || '400';
+            var lh = opts.lh || Math.round(size * 1.45);
+            setFont(size, weight);
+            var lines = wrapLines(measure, value, opts.width || CW);
+            if (opts.maxLines && lines.length > opts.maxLines) {
+                lines = lines.slice(0, opts.maxLines);
+                lines[lines.length - 1] = lines[lines.length - 1].replace(/\s+\S*$/, '') + '…';
+            }
+            push(lines, opts.x != null ? opts.x : PAD, y + (opts.mt || 0), size, weight, opts.color || '#111827', lh, opts.align);
+            y += (opts.mt || 0) + lines.length * lh + (opts.mb || 0);
+        }
+        function label(value, mb) {
+            block(String(value).toUpperCase(), { size: 19, weight: '700', color: '#9ca3af', lh: 24, mb: mb == null ? 4 : mb });
+        }
+        function divider(mt, mb) {
+            y += mt || 0;
+            ops.push({ type: 'line', x1: PAD, x2: W - PAD, y: y, color: '#e5e7eb' });
+            y += mb || 0;
+        }
+        function badgeRow(items) {
+            var x = PAD, padX = 18, h = 40, gap = 10, shown = 0;
+            setFont(21, '600');
+            items.forEach(function (item) {
+                if (!item) return;
+                var w = measure.measureText(item.text).width + padX * 2;
+                if (x + w > W - PAD) return;
+                ops.push({ type: 'badge', x: x, y: y, w: w, h: h, text: item.text, bg: item.bg, color: item.color });
+                x += w + gap;
+                shown++;
+            });
+            if (shown) y += h;
+        }
+        function fields(pairs) {
+            var gapX = 32, colW = (CW - gapX) / 2;
+            for (var i = 0; i < pairs.length; i += 2) {
+                var cells = [];
+                var rowH = 0;
+                for (var c = 0; c < 2; c++) {
+                    var pair = pairs[i + c];
+                    if (!pair) continue;
+                    setFont(19, '700');
+                    var lab = wrapLines(measure, String(pair[0]).toUpperCase(), colW);
+                    setFont(26, '400');
+                    var val = wrapLines(measure, pair[1], colW);
+                    var h = lab.length * 24 + 6 + val.length * 34;
+                    cells.push({ x: PAD + c * (colW + gapX), lab: lab, val: val });
+                    rowH = Math.max(rowH, h);
+                }
+                cells.forEach(function (cell) {
+                    push(cell.lab, cell.x, y, 19, '700', '#9ca3af', 24);
+                    push(cell.val, cell.x, y + cell.lab.length * 24 + 6, 26, '400', '#111827', 34);
+                });
+                y += rowH + 20;
+            }
+        }
+
+        setFont(20, '700');
+        push(['FORMASI CASN'], PAD, 42, 20, '700', '#1a73e8', 26);
+        push(['cpns2026.pilopa.my.id'], W - PAD, 42, 20, '700', '#1a73e8', 26, 'right');
+
+        block(d.nama_jabatan || '-', { size: 46, weight: '700', lh: 58, maxLines: 3, mb: 8 });
+        block(d.instansi || '-', { size: 26, weight: '600', lh: 36, color: '#4b5563', maxLines: 2, mb: 20 });
+
+        badgeRow([
+            d.jenis_pengadaan ? { text: d.jenis_pengadaan, bg: '#f3f4f6', color: '#374151' } : null,
+            d.jenis_formasi ? { text: d.jenis_formasi, bg: '#eef2ff', color: '#3730a3' } : null,
+            d.group_pendidikan ? { text: d.group_pendidikan, bg: '#ecfdf5', color: '#166534' } : null
+        ]);
+        divider(22, 26);
+
+        fields([
+            ['Daerah', text(d.daerah)],
+            ['Jumlah Formasi', fmtNum(d.jumlah) + ' orang'],
+            ['Usia', (d.usia_min == null && d.usia_max == null) ? '-' : (text(d.usia_min) + ' - ' + text(d.usia_max) + ' tahun')],
+            ['Penghasilan', fmtRp(d.penghasilan_min) + ' s/d ' + fmtRp(d.penghasilan_max)],
+            ['Jenjang', text(d.group_pendidikan)],
+            ['Butuh STR', String(d.is_butuh_str) === '1' ? 'Ya' : 'Tidak']
+        ]);
+
+        label('Lokasi Formasi', 4);
+        block(d.lokasi_formasi || '-', { size: 24, lh: 32, mb: 16, maxLines: 3 });
+        label('Jurusan Pendidikan', 4);
+        block(d.nama_pendidikan || '-', { size: 24, lh: 32, mb: 8, maxLines: 4 });
+
+        divider(18, 24);
+
+        block('Persyaratan (' + syarat.length + ')', { size: 28, weight: '700', lh: 38, mb: 14 });
+        if (!syarat.length) {
+            block('Tidak ada data persyaratan.', { size: 24, color: '#6b7280', lh: 32 });
+        } else {
+            var maxShow = 5;
+            syarat.slice(0, maxShow).forEach(function (s, idx) {
+                setFont(24, '400');
+                var lines = wrapLines(measure, s.nama, CW - 48);
+                if (lines.length > 3) {
+                    lines = lines.slice(0, 3);
+                    lines[2] = lines[2].replace(/\s+\S*$/, '') + '…';
+                }
+                push([String(idx + 1) + '.'], PAD, y, 24, '700', '#1a73e8', 34);
+                push(lines, PAD + 48, y, 24, '400', '#374151', 34);
+                y += lines.length * 34 + 16;
+            });
+            if (syarat.length > maxShow) {
+                block('+ ' + (syarat.length - maxShow) + ' persyaratan lainnya', { size: 22, color: '#6b7280', lh: 30, mb: 4 });
+            }
+        }
+
+        divider(18, 24);
+        block(OFFICIAL_TEXT, { size: 20, color: '#374151', lh: 28, mb: 14 });
+        push(['Diperbarui: ' + text(d.updated_at || d.created_at)], PAD, y, 20, '400', '#6b7280', 28);
+        push(['Sumber: cpns2026.pilopa.my.id'], W - PAD, y, 20, '700', '#1a73e8', 28, 'right');
+        y += 28;
+
+        var H = y + 40;
+        var canvas = document.createElement('canvas');
+        canvas.width = W;
+        canvas.height = H;
+        var ctx = canvas.getContext('2d');
+
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, W, H);
+        var grad = ctx.createLinearGradient(0, 0, W, 0);
+        grad.addColorStop(0, '#1a73e8');
+        grad.addColorStop(1, '#60a5fa');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, W, 12);
+
+        ctx.save();
+        ctx.translate(W / 2, H / 2);
+        ctx.rotate(-Math.PI / 6);
+        ctx.font = '700 140px ' + FONT;
+        ctx.fillStyle = 'rgba(26, 115, 232, 0.055)';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('cpns2026.pilopa.my.id', 0, 0);
+        ctx.restore();
+
+        ops.forEach(function (op) {
+            if (op.type === 'text') {
+                ctx.font = op.weight + ' ' + op.size + 'px ' + FONT;
+                ctx.fillStyle = op.color;
+                ctx.textAlign = op.align || 'left';
+                ctx.textBaseline = 'top';
+                op.lines.forEach(function (line, i) {
+                    ctx.fillText(line, op.x, op.y + i * op.lh);
+                });
+            } else if (op.type === 'line') {
+                ctx.strokeStyle = op.color;
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.moveTo(op.x1, op.y + 1);
+                ctx.lineTo(op.x2, op.y + 1);
+                ctx.stroke();
+            } else if (op.type === 'badge') {
+                roundRect(ctx, op.x, op.y, op.w, op.h, op.h / 2);
+                ctx.fillStyle = op.bg;
+                ctx.fill();
+                ctx.fillStyle = op.color;
+                ctx.font = '600 21px ' + FONT;
+                ctx.textAlign = 'left';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(op.text, op.x + 18, op.y + op.h / 2);
+            }
+        });
+
+        return canvas;
+    }
+    function slugify(value) {
+        return String(value || 'formasi').toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'formasi';
+    }
+    function downloadBlob(blob, filename) {
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 5000);
+    }
+    function makeShareFile(payload) {
+        return new Promise(function (resolve, reject) {
+            var detail = payload || lastDetail;
+            if (!detail) { reject(new Error('Detail belum dimuat.')); return; }
+            var data = detail.data || {};
+            var canvas = buildShareCanvas(data, detail.persyaratan || []);
+            canvas.toBlob(function (blob) {
+                if (!blob) { reject(new Error('Gagal membuat gambar.')); return; }
+                var filename = 'formasi-' + slugify(data.nama_jabatan) + '-cpns2026.pilopa.my.id.png';
+                var file = null;
+                try { file = new File([blob], filename, { type: 'image/png' }); } catch (e) { file = null; }
+                resolve({ blob: blob, filename: filename, file: file, data: data });
+            }, 'image/png');
+        });
+    }
+    function canShareFile(file) {
+        if (!file || !navigator.share || !navigator.canShare) return false;
+        try { return navigator.canShare({ files: [file] }); } catch (e) { return false; }
+    }
+    function clearSharePreview() {
+        var old = document.getElementById('sharePreview');
+        if (!old) return;
+        if (old.dataset.url) URL.revokeObjectURL(old.dataset.url);
+        old.remove();
+    }
+    function showSharePreview(res) {
+        clearSharePreview();
+        var wrap = make('div', 'share-preview');
+        wrap.id = 'sharePreview';
+        var url = URL.createObjectURL(res.blob);
+        wrap.dataset.url = url;
+        var img = document.createElement('img');
+        img.src = url;
+        img.alt = 'Pratinjau gambar formasi untuk dibagikan';
+        wrap.appendChild(img);
+        wrap.appendChild(make('div', 'note', 'Di HP: tekan lama gambar untuk menyimpan atau membagikan langsung ke WhatsApp/Status.'));
+        modalBody.appendChild(wrap);
+        if (wrap.scrollIntoView) wrap.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+
+    function shareFallback(res, onStatus) {
+        downloadBlob(res.blob, res.filename);
+        onStatus('Share tidak tersedia di perangkat ini. Gambar diunduh — bagikan lewat WhatsApp/Status.', false, res);
+    }
+    function shareImage(payload, onStatus, onPreview) {
+        return makeShareFile(payload).then(function (res) {
+            if (onPreview) onPreview(res);
+            if (canShareFile(res.file)) {
+                return navigator.share({
+                    files: [res.file],
+                    title: 'Formasi CASN — ' + text(res.data.nama_jabatan),
+                    text: 'Info formasi CASN lengkap dari cpns2026.pilopa.my.id. ' + OFFICIAL_TEXT
+                }).then(function () {
+                    onStatus('Gambar berhasil dibagikan.', false, res);
+                }).catch(function (err) {
+                    if (err && err.name === 'AbortError') { onStatus('', false, res); return; }
+                    downloadBlob(res.blob, res.filename);
+                    onStatus('Menu share tidak tersedia. Gambar diunduh sebagai gantinya.', false, res);
+                });
+            }
+            shareFallback(res, onStatus);
+        });
+    }
+
+    btnShare.addEventListener('click', function () {
+        if (!lastDetail) return;
+        setShareStatus('Membuat gambar...', false);
+        shareImage(lastDetail, function (msg, isError) {
+            setShareStatus(msg, isError);
+        }, showSharePreview).catch(function (err) {
+            setShareStatus('Gagal membuat gambar: ' + err.message, true);
+        });
+    });
+
+    btnDownload.addEventListener('click', function () {
+        if (!lastDetail) return;
+        setShareStatus('Membuat gambar...', false);
+        makeShareFile(lastDetail).then(function (res) {
+            showSharePreview(res);
+            downloadBlob(res.blob, res.filename);
+            setShareStatus('Gambar diunduh: ' + res.filename, false);
+        }).catch(function (err) {
+            setShareStatus('Gagal membuat gambar: ' + err.message, true);
+        });
+    });
+
+    function fetchDetail(id) {
+        return fetch(baseUrl + '?action=detail&id=' + encodeURIComponent(id), {
+            headers: { 'Accept': 'application/json' }
+        }).then(function (res) {
+            return res.json().catch(function () { return {}; }).then(function (body) {
+                if (!res.ok) throw new Error(body.error || ('HTTP ' + res.status));
+                return body;
+            });
+        });
+    }
+
+    document.addEventListener('click', function (ev) {
+        var shareBtn = ev.target.closest('.btn-share-row');
+        if (shareBtn) {
+            var shareId = shareBtn.getAttribute('data-id');
+            if (!shareId) return;
+            var originalLabel = shareBtn.textContent;
+            shareBtn.disabled = true;
+            shareBtn.textContent = 'Menyiapkan...';
+            var restore = function () {
+                shareBtn.disabled = false;
+                shareBtn.textContent = originalLabel;
+            };
+            fetchDetail(shareId).then(function (payload) {
+                return shareImage(payload, function (msg, isError) {
+                    if (msg) showToast(msg, isError);
+                    restore();
+                });
+            }).catch(function (err) {
+                showToast('Gagal membuat gambar: ' + err.message, true);
+                restore();
+            });
+            return;
+        }
+        var btn = ev.target.closest('.btn-detail');
+        if (btn) {
+            var id = btn.getAttribute('data-id');
+            if (!id) return;
+            showLoading();
+            openModal();
+            fetchDetail(id).then(renderDetail).catch(function (err) {
+                modalSub.textContent = '';
+                modalBody.innerHTML = '';
+                modalBody.appendChild(make('div', 'detail-error', 'Gagal memuat detail: ' + err.message));
+            });
+            return;
+        }
+        if (ev.target.closest('[data-close]')) closeModal();
+    });
+
+    document.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Escape' && modal.classList.contains('is-open')) closeModal();
     });
 })();
 </script>

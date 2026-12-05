@@ -51,6 +51,40 @@ DEFAULT_HEADERS = {
     "Referer": "https://sscasn.bkn.go.id/",
 }
 
+_ENV_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
+
+
+def load_env_file(path: str = _ENV_FILE) -> None:
+    """Muat KEY=VALUE dari .env bila ada. Env asli menang; nilai kosong diabaikan."""
+    if not os.path.isfile(path):
+        return
+    try:
+        with open(path, "r", encoding="utf-8-sig") as f:
+            lines = f.readlines()
+    except OSError:
+        return
+    for raw in lines:
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[len("export "):].strip()
+        if "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        key = key.strip()
+        val = val.strip()
+        if not key or os.getenv(key) is not None:
+            continue
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+            val = val[1:-1]
+        if val == "":
+            continue
+        os.environ[key] = val
+
+
+load_env_file()
+
 
 # =========================
 # 1) DOWNLOAD JSON
